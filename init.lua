@@ -253,12 +253,6 @@ do
     group = vim.api.nvim_create_augroup('kickstart-highlight-yank', { clear = true }),
     callback = function() vim.hl.hl_op() end,
   })
-
-  -- Set .h files to c language instead cpp
-  vim.api.nvim_create_autocmd({ 'BufNewFile', 'BufRead' }, {
-    pattern = '*.h',
-    command = 'set filetype=c',
-  })
 end
 
 -- ============================================================
@@ -559,7 +553,8 @@ do
     gh 'stevearc/oil.nvim',
   }
 
-  require('oil').setup()
+  require('oil').setup {}
+  vim.keymap.set('n', '-', '<cmd>Oil<CR>', { desc = 'Open parent directory' })
 
   ---@type (string | vim.pack.Spec)[]
   local telescope_plugins = {
@@ -775,7 +770,7 @@ do
   --  See `:help lsp-config` for information about keys and how to configure
   ---@type table<string, vim.lsp.Config>
   local servers = {
-    clangd = {},
+    clangd = { cmd = { 'clangd', '--log=error' } }, -- Default log level floods lsp.log
     gopls = {},
     ty = {},
     tsc = {},
@@ -872,6 +867,20 @@ do
     vim.lsp.config(name, server)
     vim.lsp.enable(name)
   end
+
+  -- Ruff comes from the project's own `.venv` (installed with uv), so it is kept out of
+  -- `servers` to avoid a duplicate Mason install. Without `.venv/bin/ruff` it doesn't start.
+  local function venv_ruff(dir) return vim.fs.joinpath(dir, '.venv', 'bin', 'ruff') end
+  vim.lsp.config('ruff', {
+    cmd = function(dispatchers, config) return vim.lsp.rpc.start({ venv_ruff(config.root_dir), 'server' }, dispatchers, { cwd = config.root_dir }) end,
+    root_dir = function(bufnr, on_dir)
+      for dir in vim.fs.parents(vim.api.nvim_buf_get_name(bufnr)) do
+        if vim.fn.executable(venv_ruff(dir)) == 1 then return on_dir(dir) end
+      end
+    end,
+    on_init = function(client) client.server_capabilities.hoverProvider = false end, -- Leave hover to ty
+  })
+  vim.lsp.enable 'ruff'
 end
 
 -- ============================================================
@@ -882,7 +891,7 @@ do
   -- [[ Formatting ]]
   vim.pack.add { gh 'stevearc/conform.nvim' }
   require('conform').setup {
-    notify_on_error = false,
+    notify_on_error = true,
     format_on_save = function(bufnr)
       -- You can specify filetypes to autoformat on save here:
       local enabled_filetypes = {
